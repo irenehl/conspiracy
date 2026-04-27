@@ -6,10 +6,9 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores(['dist', '.output', 'src/routeTree.gen.ts']),
   {
     files: ['**/*.{ts,tsx}'],
-    ignores: ['api/**/*.ts'],
     extends: [
       js.configs.recommended,
       tseslint.configs.recommended,
@@ -18,15 +17,13 @@ export default defineConfig([
     ],
     languageOptions: {
       ecmaVersion: 2020,
-      globals: globals.browser,
+      globals: { ...globals.browser, ...globals.node },
     },
   },
   {
-    files: ['api/**/*.ts'],
-    extends: [js.configs.recommended, tseslint.configs.recommended],
-    languageOptions: {
-      ecmaVersion: 2020,
-      globals: globals.node,
+    files: ['**/routes/__root.tsx'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
     },
   },
 ])

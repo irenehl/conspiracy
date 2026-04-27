@@ -1,6 +1,8 @@
+import { isStoryPalette, type StoryPalette } from '~/lib/storyPalette'
+
 export const GAME_STORAGE_KEY = 'ctg-game'
 
-export const GAME_STORAGE_VERSION = 2 as const
+export const GAME_STORAGE_VERSION = 3 as const
 
 /** Phases persisted or restored from storage (excludes `start`). */
 export type PersistedGamePhase = 'select' | 'keyword' | 'loading' | 'complete'
@@ -13,6 +15,8 @@ export type GameSnapshot = {
   updatedAt: string
   narrative: string
   soundPrompt: string
+  /** Mood colors for the generated story; null for in-progress or legacy saves. */
+  storyPalette: StoryPalette | null
 }
 
 const emptySnapshot = (): GameSnapshot => ({
@@ -23,6 +27,7 @@ const emptySnapshot = (): GameSnapshot => ({
   updatedAt: new Date(0).toISOString(),
   narrative: '',
   soundPrompt: '',
+  storyPalette: null,
 })
 
 function normalizePhase(
@@ -82,6 +87,7 @@ function migrateV1ToV2(o: Record<string, unknown>): GameSnapshot | null {
       typeof o.updatedAt === 'string' ? o.updatedAt : new Date().toISOString(),
     narrative: '',
     soundPrompt: '',
+    storyPalette: null,
   }
 }
 
@@ -91,7 +97,7 @@ function parseSnapshot(raw: unknown): GameSnapshot | null {
   if (o.v === 1) {
     return migrateV1ToV2(o)
   }
-  if (o.v !== GAME_STORAGE_VERSION) return null
+  if (o.v !== 2 && o.v !== GAME_STORAGE_VERSION) return null
   if (!Array.isArray(o.selectedIds) || !o.selectedIds.every((x) => typeof x === 'string'))
     return null
   if (typeof o.keyword !== 'string') return null
@@ -110,6 +116,10 @@ function parseSnapshot(raw: unknown): GameSnapshot | null {
         : null
   const narrative = typeof o.narrative === 'string' ? o.narrative : ''
   const soundPrompt = typeof o.soundPrompt === 'string' ? o.soundPrompt : ''
+  const storyPalette =
+    o.v === GAME_STORAGE_VERSION && isStoryPalette(o.storyPalette)
+      ? o.storyPalette
+      : null
 
   return {
     v: GAME_STORAGE_VERSION,
@@ -120,6 +130,7 @@ function parseSnapshot(raw: unknown): GameSnapshot | null {
       typeof o.updatedAt === 'string' ? o.updatedAt : new Date().toISOString(),
     narrative,
     soundPrompt,
+    storyPalette,
   }
 }
 
@@ -155,6 +166,7 @@ export function saveGameState(
       | 'phase'
       | 'narrative'
       | 'soundPrompt'
+      | 'storyPalette'
     >
   >,
 ): GameSnapshot {
@@ -166,6 +178,10 @@ export function saveGameState(
     phase: partial.phase !== undefined ? partial.phase : current.phase,
     narrative: partial.narrative ?? current.narrative,
     soundPrompt: partial.soundPrompt ?? current.soundPrompt,
+    storyPalette:
+      partial.storyPalette !== undefined
+        ? partial.storyPalette
+        : current.storyPalette,
     updatedAt: new Date().toISOString(),
   }
   try {

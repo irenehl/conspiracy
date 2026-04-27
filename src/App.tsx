@@ -1,10 +1,29 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { CONSPIRACY_OPTIONS } from './conspiracyOptions'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { CONSPIRACY_OPTIONS } from '~/conspiracyOptions'
 import {
   clearGameState,
   loadGameState,
   saveGameState,
-} from './gameStorage'
+} from '~/gameStorage'
+import {
+  applyStoryPaletteDom,
+  clearStoryPaletteDom,
+  deriveStoryPalette,
+  isStoryPalette,
+  type StoryPalette,
+} from '~/lib/storyPalette'
+
+const CompleteStepLazy = lazy(() =>
+  import('~/components/CompleteStep').then((m) => ({ default: m.CompleteStep })),
+)
 
 type Phase = 'start' | 'select' | 'keyword' | 'loading' | 'complete'
 type Theme = 'light' | 'dark'
@@ -82,7 +101,7 @@ function normalizeKeyword(input: string): string {
   return t.split(/\s+/)[0] ?? ''
 }
 
-function App() {
+export function App() {
   const initial = useMemo(() => getInitialGame(), [])
   const [phase, setPhase] = useState<Phase>(initial.phase)
   const [selectedIds, setSelectedIds] = useState<string[]>(initial.selectedIds)
@@ -92,7 +111,37 @@ function App() {
   const [generationError, setGenerationError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
   const [theme, setTheme] = useState<Theme>(readInitialTheme)
+  const [storyPalette, setStoryPalette] = useState<StoryPalette | null>(
+    () => loadGameState().storyPalette,
+  )
   const sessionId = useMemo(() => randomSessionId(), [])
+  const keywordDraftRef = useRef(initial.keyword)
+  const keywordPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  )
+  keywordDraftRef.current = keywordDraft
+
+  const cancelKeywordPersistTimer = () => {
+    if (keywordPersistTimerRef.current) {
+      clearTimeout(keywordPersistTimerRef.current)
+      keywordPersistTimerRef.current = null
+    }
+  }
+
+  const persistKeywordDraftNow = () => {
+    cancelKeywordPersistTimer()
+    saveGameState({ keyword: keywordDraftRef.current, phase: 'keyword' })
+  }
+
+  useEffect(() => {
+    return () => {
+      if (keywordPersistTimerRef.current) {
+        clearTimeout(keywordPersistTimerRef.current)
+        keywordPersistTimerRef.current = null
+        saveGameState({ keyword: keywordDraftRef.current, phase: 'keyword' })
+      }
+    }
+  }, [])
 
   useLayoutEffect(() => {
     const root = document.documentElement
@@ -105,6 +154,26 @@ function App() {
       /* ignore */
     }
   }, [theme])
+
+  const moodPalette = useMemo(() => {
+    if (phase !== 'complete' || !narrative.trim()) return null
+    if (storyPalette) return storyPalette
+    return deriveStoryPalette(
+      `${narrative}\n${normalizeKeyword(keywordDraft)}`,
+    )
+  }, [phase, narrative, storyPalette, keywordDraft])
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    if (phase === 'complete' && moodPalette) {
+      applyStoryPaletteDom(root, moodPalette, theme)
+      return () => {
+        clearStoryPaletteDom(root)
+      }
+    }
+    clearStoryPaletteDom(root)
+    return undefined
+  }, [phase, theme, moodPalette])
 
   useEffect(() => {
     if (phase !== 'loading') return
@@ -128,8 +197,12 @@ function App() {
           body: JSON.stringify({ theories, keyword: kw }),
           signal: ac.signal,
         })
-        const data: { narrative?: string; soundPrompt?: string; error?: string } =
-          await res.json()
+        const data: {
+          narrative?: string
+          soundPrompt?: string
+          palette?: unknown
+          error?: string
+        } = await res.json()
         if (!res.ok) {
           throw new Error(data.error ?? `Request failed (${res.status})`)
         }
@@ -140,12 +213,15 @@ function App() {
           throw new Error('Invalid response from server.')
         }
         if (cancelled) return
+        const palette = isStoryPalette(data.palette) ? data.palette : null
         setNarrative(data.narrative)
         setSoundPrompt(data.soundPrompt)
+        setStoryPalette(palette)
         saveGameState({
           phase: 'complete',
           narrative: data.narrative,
           soundPrompt: data.soundPrompt,
+          storyPalette: palette,
         })
         setPhase('complete')
       } catch (e) {
@@ -170,6 +246,7 @@ function App() {
     setKeywordDraft('')
     setNarrative('')
     setSoundPrompt('')
+    setStoryPalette(null)
     setGenerationError(null)
     saveGameState({
       phase: 'select',
@@ -177,6 +254,7 @@ function App() {
       keyword: '',
       narrative: '',
       soundPrompt: '',
+      storyPalette: null,
     })
     setPhase('select')
   }
@@ -188,11 +266,13 @@ function App() {
       keyword: '',
       narrative: '',
       soundPrompt: '',
+      storyPalette: null,
     })
     setSelectedIds([])
     setKeywordDraft('')
     setNarrative('')
     setSoundPrompt('')
+    setStoryPalette(null)
     setGenerationError(null)
     setPhase('start')
   }
@@ -214,22 +294,26 @@ function App() {
   }
 
   const backToSelect = () => {
+    persistKeywordDraftNow()
     saveGameState({ phase: 'select' })
     setPhase('select')
   }
 
   const submitKeyword = () => {
+    cancelKeywordPersistTimer()
     const kw = normalizeKeyword(keywordDraft)
     if (!kw) return
     setKeywordDraft(kw)
     setNarrative('')
     setSoundPrompt('')
+    setStoryPalette(null)
     setGenerationError(null)
     saveGameState({
       keyword: kw,
       phase: 'loading',
       narrative: '',
       soundPrompt: '',
+      storyPalette: null,
     })
     setPhase('loading')
   }
@@ -240,6 +324,7 @@ function App() {
     setKeywordDraft('')
     setNarrative('')
     setSoundPrompt('')
+    setStoryPalette(null)
     setGenerationError(null)
     setPhase('start')
   }
@@ -314,7 +399,11 @@ function App() {
             value={keywordDraft}
             onChange={(v) => {
               setKeywordDraft(v)
-              saveGameState({ keyword: v, phase: 'keyword' })
+              cancelKeywordPersistTimer()
+              keywordPersistTimerRef.current = setTimeout(() => {
+                keywordPersistTimerRef.current = null
+                saveGameState({ keyword: v, phase: 'keyword' })
+              }, 300)
             }}
             onSubmit={submitKeyword}
             onBack={backToSelect}
@@ -330,13 +419,15 @@ function App() {
         )}
 
         {phase === 'complete' && (
-          <CompleteStep
-            theories={selectedTheories}
-            keyword={normalizeKeyword(keywordDraft)}
-            narrative={narrative}
-            soundPrompt={soundPrompt}
-            onReturn={finishToMenu}
-          />
+          <Suspense fallback={<CompleteStepSuspenseFallback />}>
+            <CompleteStepLazy
+              theories={selectedTheories}
+              keyword={normalizeKeyword(keywordDraft)}
+              narrative={narrative}
+              soundPrompt={soundPrompt}
+              onReturn={finishToMenu}
+            />
+          </Suspense>
         )}
 
         <footer className="relative z-10 mt-auto text-center font-mono text-[10px] uppercase tracking-[0.2em] text-parchment/35">
@@ -369,7 +460,7 @@ function StartScreen({ onBegin }: { onBegin: () => void }) {
       >
         <button
           type="button"
-          className="group border border-stroke bg-charcoal-deep/80 px-4 py-3.5 text-left font-mono text-sm font-medium uppercase tracking-[0.28em] text-mist shadow-[inset_0_0_0_1px_rgba(196,160,53,0.08)] transition-colors hover:border-amber/50 hover:text-amber focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber"
+          className="group border border-stroke bg-charcoal-deep/80 px-4 py-3.5 text-left font-mono text-sm font-medium uppercase tracking-[0.28em] text-mist shadow-[inset_0_0_0_1px_rgba(98,212,164,0.09)] transition-colors hover:border-amber/50 hover:text-amber focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber"
           onClick={onBegin}
         >
           <span className="text-blood transition-colors group-hover:text-blood/90">
@@ -607,223 +698,13 @@ function LoadingStep({
   )
 }
 
-function base64ToBlob(base64: string, mimeType: string): Blob {
-  const bin = atob(base64)
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return new Blob([bytes], { type: mimeType })
-}
-
-function CompleteStep({
-  theories,
-  keyword,
-  narrative,
-  soundPrompt,
-  onReturn,
-}: {
-  theories: { id: string; title: string; blurb: string }[]
-  keyword: string
-  narrative: string
-  soundPrompt: string
-  onReturn: () => void
-}) {
-  type AudioStatus = 'loading' | 'ready' | 'error'
-  const [audioStatus, setAudioStatus] = useState<AudioStatus>('loading')
-  const [audioError, setAudioError] = useState<string | null>(null)
-  const [narrationAudioUrl, setNarrationAudioUrl] = useState<string | null>(
-    null,
-  )
-  const [ambientAudioUrl, setAmbientAudioUrl] = useState<string | null>(null)
-  const blobUrlsRef = useRef<string[]>([])
-
-  const copySoundPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(soundPrompt)
-    } catch {
-      /* ignore */
-    }
-  }
-
-  useEffect(() => {
-    blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u))
-    blobUrlsRef.current = []
-    setNarrationAudioUrl(null)
-    setAmbientAudioUrl(null)
-
-    let cancelled = false
-    const ac = new AbortController()
-
-    const run = async () => {
-      setAudioStatus('loading')
-      setAudioError(null)
-      try {
-        const res = await fetch('/api/elevenlabs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ narrative, soundPrompt }),
-          signal: ac.signal,
-        })
-        const data: {
-          narrationAudio?: string
-          ambientAudio?: string
-          mimeType?: string
-          error?: string
-        } = await res.json()
-        if (!res.ok) {
-          throw new Error(data.error ?? `Request failed (${res.status})`)
-        }
-        if (
-          typeof data.narrationAudio !== 'string' ||
-          typeof data.ambientAudio !== 'string'
-        ) {
-          throw new Error('Invalid audio response from server.')
-        }
-        const mime = data.mimeType ?? 'audio/mpeg'
-        const narrBlob = base64ToBlob(data.narrationAudio, mime)
-        const ambBlob = base64ToBlob(data.ambientAudio, mime)
-        const narrUrl = URL.createObjectURL(narrBlob)
-        const ambUrl = URL.createObjectURL(ambBlob)
-        blobUrlsRef.current = [narrUrl, ambUrl]
-        if (cancelled) {
-          URL.revokeObjectURL(narrUrl)
-          URL.revokeObjectURL(ambUrl)
-          blobUrlsRef.current = []
-          return
-        }
-        setNarrationAudioUrl(narrUrl)
-        setAmbientAudioUrl(ambUrl)
-        setAudioStatus('ready')
-      } catch (e) {
-        if (cancelled || (e instanceof DOMException && e.name === 'AbortError')) {
-          return
-        }
-        setAudioStatus('error')
-        setAudioError(
-          e instanceof Error ? e.message : 'Audio synthesis failed.',
-        )
-      }
-    }
-
-    void run()
-
-    return () => {
-      cancelled = true
-      ac.abort()
-      blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u))
-      blobUrlsRef.current = []
-    }
-  }, [narrative, soundPrompt])
-
+function CompleteStepSuspenseFallback() {
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center py-6 sm:py-8">
       <div className="dossier-panel border border-stroke bg-well/90 p-6 sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-stroke pb-4">
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.25em] text-sick">
-              Transmission log
-            </p>
-            <p className="mt-1 font-mono text-sm font-medium text-amber">
-              Sealed — recreational payload
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="font-mono text-[10px] uppercase tracking-[0.25em] text-sick">
-              Anchor
-            </p>
-            <p className="mt-1 font-mono text-sm text-mist">{keyword}</p>
-          </div>
-        </div>
-
-        <div className="mt-6 rounded-sm border border-well-edge bg-charcoal-deep/70 p-4 shadow-inner sm:p-5">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-sick">
-            Generated narrative
-          </p>
-          <p className="mt-3 font-mono text-sm leading-relaxed text-parchment/85">
-            {narrative}
-          </p>
-        </div>
-
-        <div className="mt-6 min-h-[8rem] rounded-sm border border-well-edge bg-charcoal-deep/70 p-4 font-mono text-sm text-parchment/80 shadow-inner sm:p-5">
-          <p className="text-[10px] uppercase tracking-[0.2em] text-sick">
-            Selected threads
-          </p>
-          <ul className="mt-3 list-inside list-disc space-y-2 text-parchment/75">
-            {theories.map((t) => (
-              <li key={t.id}>{t.title}</li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="mt-6 rounded-sm border border-well-edge bg-charcoal-deep/70 p-4 shadow-inner sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-sick">
-              ElevenLabs ambient prompt
-            </p>
-            <button
-              type="button"
-              className="border border-stroke bg-charcoal-deep px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-parchment/75 transition-colors hover:border-amber/45 hover:text-amber focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber"
-              onClick={copySoundPrompt}
-            >
-              Copy
-            </button>
-          </div>
-          <p className="mt-3 font-mono text-sm leading-relaxed text-parchment/80">
-            {soundPrompt}
-          </p>
-        </div>
-
-        <div className="mt-6 rounded-sm border border-well-edge bg-charcoal-deep/70 p-4 shadow-inner sm:p-5">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-sick">
-            Synthesized audio
-          </p>
-          {audioStatus === 'loading' && (
-            <p className="mt-3 font-mono text-sm text-parchment/65 motion-safe:animate-pulse">
-              Synthesizing narration and ambience…
-            </p>
-          )}
-          {audioStatus === 'error' && audioError && (
-            <p className="mt-3 font-mono text-sm text-blood/90">
-              Audio unavailable — {audioError}
-            </p>
-          )}
-          {audioStatus === 'ready' && narrationAudioUrl && ambientAudioUrl && (
-            <div className="mt-4 flex flex-col gap-5">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-parchment/55">
-                  Narration
-                </p>
-                <audio
-                  className="mt-2 h-10 w-full max-w-full"
-                  controls
-                  src={narrationAudioUrl}
-                  aria-label="Narration playback"
-                />
-              </div>
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-parchment/55">
-                  Ambient
-                </p>
-                <audio
-                  className="mt-2 h-10 w-full max-w-full"
-                  controls
-                  src={ambientAudioUrl}
-                  loop
-                  aria-label="Ambient sound playback"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-6">
-          <button
-            type="button"
-            className="border border-stroke bg-charcoal-deep px-4 py-2.5 font-mono text-xs font-medium uppercase tracking-[0.2em] text-parchment/80 transition-colors hover:border-amber/45 hover:text-amber focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber"
-            onClick={onReturn}
-          >
-            Return to menu
-          </button>
-        </div>
+        <p className="font-mono text-sm text-parchment/65 motion-safe:animate-pulse">
+          Loading transmission…
+        </p>
       </div>
     </main>
   )
@@ -840,4 +721,3 @@ function MenuGhost({ children }: { children: string }) {
   )
 }
 
-export default App

@@ -15,50 +15,52 @@
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 }
 
-/* Dark — default anomaly terminal */
+/* Dark — corkboard, red string, leaked phosphor UI */
 html.theme-dark {
   color-scheme: dark;
 
-  --palette-charcoal: #0b0d10;
-  --palette-charcoal-deep: #070809;
-  --palette-parchment: #c8c3b8;
-  --palette-mist: #e8e4dc;
-  --palette-amber: #c4a035;
-  --palette-blood: #8b2f3a;
-  --palette-sick: #5f8f8a;
-  --palette-stroke: #2a2d32;
-  --palette-well: #12151a;
-  --palette-well-edge: #1a1f26;
+  --palette-charcoal: #100e0c;
+  --palette-charcoal-deep: #080706;
+  --palette-parchment: #c9bfb0;
+  --palette-mist: #ede6da;
+  /* Accent: phosphor / “leaked terminal” (was document gold) */
+  --palette-amber: #62d4a4;
+  --palette-blood: #d14b4b;
+  /* Labels: archival / microfiche teal */
+  --palette-sick: #6a8f93;
+  --palette-stroke: #2c2620;
+  --palette-well: #161311;
+  --palette-well-edge: #1f1b17;
 
-  --vignette-a: #12151a;
-  --vignette-b: #0b0d10;
-  --vignette-c: #070809;
+  --vignette-a: #14110e;
+  --vignette-b: #0f0c0a;
+  --vignette-c: #090807;
 
-  --scanline-color: rgba(0, 0, 0, 0.22);
+  --scanline-color: rgba(40, 95, 72, 0.2);
   --grain-opacity: 0.12;
   --grain-blend: overlay;
 }
 
-/* Light — declassified paper / institutional */
+/* Light — manila dossier, stamp ink, photocopy floor */
 html.theme-light {
   color-scheme: light;
 
-  --palette-charcoal: #f2efe6;
-  --palette-charcoal-deep: #e8e4d8;
-  --palette-parchment: #3a3830;
-  --palette-mist: #1c1b18;
-  --palette-amber: #8a6a1c;
-  --palette-blood: #7a2832;
-  --palette-sick: #4a726e;
-  --palette-stroke: #c4bfb2;
-  --palette-well: #e0dcd0;
-  --palette-well-edge: #cfc9ba;
+  --palette-charcoal: #f3ecdf;
+  --palette-charcoal-deep: #e8dfcf;
+  --palette-parchment: #2f2a24;
+  --palette-mist: #171410;
+  --palette-amber: #1f6b52;
+  --palette-blood: #a12830;
+  --palette-sick: #4a6d72;
+  --palette-stroke: #c4b8a4;
+  --palette-well: #e3d9c8;
+  --palette-well-edge: #d1c4b0;
 
-  --vignette-a: #ebe7dc;
-  --vignette-b: #f2efe6;
-  --vignette-c: #ddd8cb;
+  --vignette-a: #efe6d6;
+  --vignette-b: #f3ecdf;
+  --vignette-c: #e0d5c4;
 
-  --scanline-color: rgba(0, 0, 0, 0.06);
+  --scanline-color: rgba(45, 85, 65, 0.08);
   --grain-opacity: 0.07;
   --grain-blend: multiply;
 }

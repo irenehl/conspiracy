@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { wordTimingsFromAlignment } from '~/lib/wordTimingsFromAlignment'
+
 const bodySchema = z.object({
   narrative: z.string().min(1),
   soundPrompt: z.string().min(1),
@@ -25,7 +27,18 @@ function toBase64(buf: ArrayBuffer): string {
   return Buffer.from(buf).toString('base64')
 }
 
-export async function POST(req: Request): Promise<Response> {
+const alignmentSchema = z.object({
+  characters: z.array(z.string()),
+  character_start_times_seconds: z.array(z.number()),
+  character_end_times_seconds: z.array(z.number()),
+})
+
+type TtsWithTimestamps = {
+  audio_base64?: string
+  alignment?: unknown
+}
+
+export async function postElevenLabs(req: Request): Promise<Response> {
   const apiKey = process.env.ELEVEN_LABS_API_KEY
   const voiceId = process.env.VOICE_ID
 
@@ -64,12 +77,12 @@ export async function POST(req: Request): Promise<Response> {
   try {
     const [ttsRes, sfxRes] = await Promise.all([
       fetch(
-        `${ELEVEN_BASE}/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+        `${ELEVEN_BASE}/v1/text-to-speech/${encodeURIComponent(voiceId)}/with-timestamps`,
         {
           method: 'POST',
           headers: {
             ...headers,
-            Accept: 'audio/mpeg',
+            Accept: 'application/json',
           },
           body: JSON.stringify({
             text: narrative,
@@ -106,14 +119,40 @@ export async function POST(req: Request): Promise<Response> {
       )
     }
 
-    const [narrationBuf, ambientBuf] = await Promise.all([
-      ttsRes.arrayBuffer(),
-      sfxRes.arrayBuffer(),
-    ])
+    let ttsJson: TtsWithTimestamps
+    let ambientArrayBuffer: ArrayBuffer
+    try {
+      const [json, ambientBuf] = await Promise.all([
+        ttsRes.json() as Promise<TtsWithTimestamps>,
+        sfxRes.arrayBuffer(),
+      ])
+      ttsJson = json
+      ambientArrayBuffer = ambientBuf
+    } catch {
+      return Response.json(
+        { error: 'Invalid narration response from ElevenLabs.' },
+        { status: 502 },
+      )
+    }
+
+    const audioB64 = ttsJson.audio_base64
+    if (typeof audioB64 !== 'string' || !audioB64.length) {
+      return Response.json(
+        { error: 'Narration response missing audio.' },
+        { status: 502 },
+      )
+    }
+
+    const rawAlignment = ttsJson.alignment
+    const parsedAlignment =
+      rawAlignment == null ? null : alignmentSchema.safeParse(rawAlignment)
+    const alignment = parsedAlignment?.success ? parsedAlignment.data : null
+    const wordTimings = wordTimingsFromAlignment(alignment ?? undefined)
 
     return Response.json({
-      narrationAudio: toBase64(narrationBuf),
-      ambientAudio: toBase64(ambientBuf),
+      narrationAudio: audioB64,
+      ambientAudio: toBase64(ambientArrayBuffer),
+      wordTimings,
       mimeType: 'audio/mpeg',
     })
   } catch (err) {
